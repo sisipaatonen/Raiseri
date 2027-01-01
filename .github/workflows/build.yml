@@ -19,12 +19,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Look for a finished build of the same source
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist
+            tools.tar
+          key: build-${{ hashFiles('CMakeLists.txt', 'VERSION', 'src/**', 'resources/**', 'tests/**', 'installer/**') }}
+
       - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(sysctl -n hw.ncpu)"
 
       - name: Check that it runs on other Macs
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           file="build/Raiseri_artefacts/Release/AU/Raiseri.component/Contents/MacOS/Raiseri"
           test "$(lipo -archs "$file")" = "arm64"
@@ -35,12 +46,15 @@ jobs:
           fi
 
       - name: Build the installer
+        if: steps.cache.outputs.cache-hit != 'true'
         run: installer/build_pkg.sh build dist
 
       - name: Collect what the next jobs need
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p tools
-          cp build/raiseri-test-host "$(find build/RaiseriAuHost_artefacts -type f -name raiseri-au-host | head -1)" tests/run_parallel.sh tools/
+          cp build/raiseri-test-host tests/run_parallel.sh tools/
+          cp build/RaiseriAuHost_artefacts/Release/RaiseriAuHost tools/raiseri-au-host
           tar -cf tools.tar tools
 
       - uses: actions/upload-artifact@v4
