@@ -46,7 +46,8 @@ RaiseriEditor::RaiseriEditor(RaiseriProcessor& owner)
     for (auto* knob : knobs)
     {
         addAndMakeVisible(knob);
-        knob->onDragStart = [this] { turning = true; audio.rememberForUndo(); };
+        knob->setMouseClickGrabsKeyboardFocus(false);
+        knob->onDragStart = [this, knob] { turning = turnNeedsUndo = knob->isMouseButtonDown(); };
         knob->onDragEnd = [this] { turning = false; };
         knob->onValueChange = [this] { readKnobs(); };
     }
@@ -59,6 +60,8 @@ RaiseriEditor::RaiseriEditor(RaiseriProcessor& owner)
     addAndMakeVisible(captureKey);
     addAndMakeVisible(listenKey);
     addAndMakeVisible(dragKey);
+    for (auto* key : std::initializer_list<juce::Button*> { &captureKey, &listenKey, &dragKey })
+        key->setMouseClickGrabsKeyboardFocus(false);
     captureKey.onClick = [this] { audio.stopListening(); audio.toggleCapture(); refresh(); };
     listenKey.onClick = [this]
     {
@@ -72,6 +75,8 @@ RaiseriEditor::RaiseriEditor(RaiseriProcessor& owner)
     dragKey.onClick = [this] { showNotice("Hold this key down and drag it onto a track in your DAW."); };
     dragKey.onDrag = [this] { dragOut(); };
 
+    setWantsKeyboardFocus(true);
+    addMouseListener(this, true);
     setSize(kWidth, kHeight);
     refresh();
     startTimerHz(30);
@@ -167,9 +172,27 @@ void RaiseriEditor::readKnobs()
     settings.level = static_cast<float>(level.getValue());
     if (settings == audio.getSettings())
         return;
-    if (! turning)
-        audio.rememberForUndo();    // the keyboard, the wheel, or a double click
+
+    // One undo step for a drag, and one for a burst of wheel or key movements.
+    const auto now = juce::Time::getMillisecondCounter();
+    if (turning ? turnNeedsUndo : (lastTurn == 0 || now - lastTurn > 1000))
+        audio.rememberForUndo();
+    turnNeedsUndo = false;
+    lastTurn = turning ? 0 : now;
     audio.setSettings(settings);
+}
+
+// Once somebody has clicked in this window, Delete is meant for the riser. If it went
+// on to the DAW, it could delete a region on the track instead.
+void RaiseriEditor::mouseDown(const juce::MouseEvent& event)
+{
+    if (event.eventComponent != &timeline && isShowing())
+        grabKeyboardFocus();
+}
+
+bool RaiseriEditor::keyPressed(const juce::KeyPress& key)
+{
+    return (key.isKeyCode(juce::KeyPress::deleteKey) || key.isKeyCode(juce::KeyPress::backspaceKey)) && timeline.keyPressed(key);
 }
 
 void RaiseriEditor::dragOut()

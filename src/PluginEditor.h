@@ -16,6 +16,8 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    bool keyPressed(const juce::KeyPress&) override;
 
     void refresh();     // also called by the tests
     raiseri::ui::Timeline& getTimeline() { return timeline; }
@@ -50,7 +52,8 @@ private:
     DragKey dragKey { "dots-six-vertical", "Drag to track" };
     juce::TooltipWindow tooltips { this, 900 };
 
-    bool turning = false;
+    bool turning = false, turnNeedsUndo = false;
+    juce::uint32 lastTurn = 0;
     juce::String notice;
     juce::uint32 noticeUntil = 0;
     juce::uint32 listenedAt = 0;

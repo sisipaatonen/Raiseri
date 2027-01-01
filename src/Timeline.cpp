@@ -34,10 +34,13 @@ Timeline::Timeline(RaiseriProcessor& owner) : audio(owner)
 {
     setTitle("Timeline");
     setWantsKeyboardFocus(true);
-    for (auto* button : { &undoButton, &redoButton, &duplicateButton, &removeButton })
+    for (auto* button : { &undoButton, &redoButton, &duplicateButton, &removeButton, &zoomOutButton, &zoomInButton })
+    {
         addChildComponent(button);
-    addAndMakeVisible(zoomOutButton);
-    addAndMakeVisible(zoomInButton);
+        button->setMouseClickGrabsKeyboardFocus(false);
+    }
+    zoomOutButton.setVisible(true);
+    zoomInButton.setVisible(true);
 
     undoButton.onClick = [this] { audio.undo(); };
     redoButton.onClick = [this] { audio.redo(); };
@@ -242,7 +245,7 @@ void Timeline::mouseMagnify(const juce::MouseEvent& event, float scale)
 bool Timeline::keyPressed(const juce::KeyPress& key)
 {
     const auto selected = audio.getSelected();
-    if (! selected || audio.getStage() != Stage::idle)
+    if (! selected)
         return false;
 
     const auto nudge = [&] (double direction)
@@ -253,7 +256,10 @@ bool Timeline::keyPressed(const juce::KeyPress& key)
     };
 
     if (key.isKeyCode(juce::KeyPress::deleteKey) || key.isKeyCode(juce::KeyPress::backspaceKey))
-        audio.remove();
+    {
+        if (audio.getStage() == Stage::idle)
+            audio.remove();
+    }
     else if (key.isKeyCode(juce::KeyPress::leftKey))
         nudge(-1.0);
     else if (key.isKeyCode(juce::KeyPress::rightKey))

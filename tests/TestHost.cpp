@@ -518,7 +518,8 @@ void moving()
     // A slower song: same bar, longer riser.
     daw.bpm = 90.0;
     daw.playSilence(8.0, 1.0);
-    juce::Thread::sleep(200);
+    for (int i = 0; i < 500 && std::abs(daw.plugin.getRisers()[0].bpm - 90.0) > 1.0e-6; ++i)
+        juce::Thread::sleep(10);
     daw.settle();
     const auto slow = daw.playSilence(8.0, 10.0);
     check(firstLoud(slow) >= daw.samplesFor(4.0) && std::abs(firstLoud(slow, 1.0e-5f) - daw.samplesFor(4.0)) < daw.samplesFor(0.3)
@@ -717,8 +718,24 @@ void window()
     timeline.keyPressed(juce::KeyPress(juce::KeyPress::leftKey));
     check(std::abs(landingOf(daw) - 16.0) < 1.0e-9, "arrow keys move it by a bar");
     check(! timeline.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)), "the space bar belongs to the DAW");
-    timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
-    check(daw.plugin.getRisers().empty(), "Delete removes it");
+
+    const auto& parts = editor.getChildren();
+    const auto found = std::find_if(parts.begin(), parts.end(), [] (auto* part) { return part->getName() == "Space"; });
+    auto* space = found != parts.end() ? dynamic_cast<juce::Slider*>(*found) : nullptr;
+    check(space != nullptr, "has a Space knob");
+    const auto before = daw.plugin.getSettings();
+    for (int i = 0; i < 20; ++i)
+    {
+        space->mouseWheelMove(event({ 5.0f, 5.0f }, { 5.0f, 5.0f }, 0), { 0.0f, 0.1f, false, false, false });
+        juce::Thread::sleep(2);
+    }
+    check(daw.plugin.getSettings().space > before.space + 0.05f, "the wheel turns a knob");
+    daw.plugin.undo();
+    check(daw.plugin.getSettings() == before && std::abs(landingOf(daw) - 16.0) < 1.0e-9, "a turn of the wheel is one undo");
+
+    check(! editor.keyPressed(juce::KeyPress(juce::KeyPress::leftKey)), "arrow keys need a click on the timeline");
+    check(editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && daw.plugin.getRisers().empty(), "Delete removes the riser");
+    check(! editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)), "and belongs to the DAW when there is none");
 }
 
 // The groups do not depend on each other, so they can run at the same time.
