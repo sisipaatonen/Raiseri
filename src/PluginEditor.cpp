@@ -36,7 +36,7 @@ RaiseriEditor::RaiseriEditor(RaiseriProcessor& owner)
     : AudioProcessorEditor(owner), audio(owner), timeline(owner),
       length("Length", "How long the riser is.", 0, kLengths.size() - 1, 1, Settings().length),
       space("Space", "Size of the reverb. Small ones rush in at the end, large ones fill the whole riser.", 0, 1, 0, Settings().space),
-      tone("Tone", "Darker to the left, brighter and thinner to the right.", 0, 1, 0, Settings().tone),
+      tone("Tone", "Where the filter starts. It opens all the way until the landing.", 0, 1, 0, Settings().tone),
       curve("Curve", "Early to the left, late and steep to the right.", 0, 1, 0, Settings().curve),
       grab("Grab", "How much of the captured sound goes into the reverb.", 0, kGrabs.size() - 1, 1, Settings().grab),
       level("Level", "Volume of the riser.", Settings::kLowestLevel, Settings::kHighestLevel, 0.1, Settings().level)
@@ -54,13 +54,20 @@ RaiseriEditor::RaiseriEditor(RaiseriProcessor& owner)
     length.textFromValueFunction = [] (double v) { return juce::String(kLengths[static_cast<size_t>(juce::roundToInt(v))].name); };
     grab.textFromValueFunction = [] (double v) { return juce::String(kGrabs[static_cast<size_t>(juce::roundToInt(v))].name); };
     level.textFromValueFunction = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String(std::abs(v) < 0.05 ? 0.0 : v, 1) + " dB"; };
-    for (auto* knob : { &space, &tone, &curve })
+    tone.textFromValueFunction = [] (double v)
+    {
+        const auto hertz = Settings::toneToCutoff(v);
+        return hertz < 995.0 ? juce::String(juce::roundToInt(hertz / 10.0) * 10) + " Hz" : juce::String(hertz / 1000.0, 1) + " kHz";
+    };
+    for (auto* knob : { &space, &curve })
         knob->textFromValueFunction = [] (double v) { return juce::String(juce::roundToInt(v * 100.0)) + " %"; };
 
+    addAndMakeVisible(linkKey);
+    linkKey.onClick = [this] { lastTurn = 0; readKnobs(); };
     addAndMakeVisible(captureKey);
     addAndMakeVisible(listenKey);
     addAndMakeVisible(dragKey);
-    for (auto* key : std::initializer_list<juce::Button*> { &captureKey, &listenKey, &dragKey })
+    for (auto* key : std::initializer_list<juce::Button*> { &linkKey, &captureKey, &listenKey, &dragKey })
         key->setMouseClickGrabsKeyboardFocus(false);
     captureKey.onClick = [this] { audio.stopListening(); audio.toggleCapture(); refresh(); };
     listenKey.onClick = [this]
@@ -107,6 +114,10 @@ void RaiseriEditor::resized()
     const auto each = row.getWidth() / static_cast<int>(knobs.size());
     for (size_t i = 0; i < knobs.size(); ++i)
         knobs[i]->setBounds(row.withWidth(each).translated(static_cast<int>(i) * each, 0).reduced(8, 0));
+
+    // Between the dials, which are above the names and values.
+    const auto between = (tone.getBounds().getCentreX() + curve.getBounds().getCentreX()) / 2;
+    linkKey.setBounds(juce::Rectangle<int>(58, 36).withCentre({ between, kKnobsTop + (kKnobHeight - 34) / 2 }));
 
     auto keys = juce::Rectangle<int>(kMargin, kKeysTop, kWidth - 2 * kMargin, kKeyHeight);
     dragKey.setBounds(keys.removeFromRight(kDragWidth));
@@ -155,6 +166,7 @@ void RaiseriEditor::refresh()
                                              settings.curve, static_cast<double>(settings.grab), settings.level };
         for (size_t i = 0; i < knobs.size(); ++i)
             knobs[i]->setValue(values[i], juce::dontSendNotification);
+        linkKey.setToggleState(settings.link, juce::dontSendNotification);
     }
 
     timeline.setMessage(getMessage());
@@ -170,6 +182,7 @@ void RaiseriEditor::readKnobs()
     settings.tone = static_cast<float>(tone.getValue());
     settings.curve = static_cast<float>(curve.getValue());
     settings.level = static_cast<float>(level.getValue());
+    settings.link = linkKey.getToggleState();
     if (settings == audio.getSettings())
         return;
 

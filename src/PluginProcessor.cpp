@@ -13,7 +13,7 @@ constexpr double kShortestCapture = 0.05;       // seconds
 constexpr double kGridSeconds = 0.035;          // sounds this close to a 1/16 note snap to it
 constexpr float kFadeSeconds = 0.01f;
 constexpr size_t kUndoSteps = 50;
-constexpr int kStateVersion = 1;
+constexpr int kStateVersion = 2;        // 1 had a fixed tone instead of the filter sweep
 const juce::Identifier kState("RAISERI"), kRiser("RISER"), kCapture("CAPTURE");
 
 bool isStale(const RaiseriProcessor::Riser& riser, double sampleRate)
@@ -868,6 +868,7 @@ void RaiseriProcessor::getStateInformation(juce::MemoryBlock& destination)
         tree.setProperty("tone", s.tone, nullptr);
         tree.setProperty("curve", s.curve, nullptr);
         tree.setProperty("level", s.level, nullptr);
+        tree.setProperty("link", s.link, nullptr);
     };
 
     {
@@ -912,7 +913,8 @@ void RaiseriProcessor::setStateInformation(const void* data, int size)
         const auto value = static_cast<double>(tree.getProperty(name, fallback));
         return std::isfinite(value) ? juce::jlimit(low, high, value) : fallback;
     };
-    const auto read = [&number] (const juce::ValueTree& tree)
+    const auto isOld = number(state, "version", 1, 1000, 1) < 2;
+    const auto read = [&number, isOld] (const juce::ValueTree& tree)
     {
         Settings s;
         s.length = static_cast<int>(number(tree, "length", 0, static_cast<double>(kLengths.size() - 1), s.length));
@@ -921,6 +923,9 @@ void RaiseriProcessor::setStateInformation(const void* data, int size)
         s.tone = static_cast<float>(number(tree, "tone", 0, 1, s.tone));
         s.curve = static_cast<float>(number(tree, "curve", 0, 1, s.curve));
         s.level = static_cast<float>(number(tree, "level", Settings::kLowestLevel, Settings::kHighestLevel, s.level));
+        s.link = tree.getProperty("link", false);
+        if (isOld)      // start about as dark as the riser used to
+            s.tone = static_cast<float>(Settings::cutoffToTone(159.0 * std::pow(20.0, s.tone)));
         return s;
     };
 

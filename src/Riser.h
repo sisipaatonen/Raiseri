@@ -30,15 +30,23 @@ struct Settings
     int length = 2;         // index into kLengths
     int grab = 2;           // index into kGrabs
     float space = 0.60f;
-    float tone = 0.65f;
+    float tone = 0.30f;     // where the filter starts, see startCutoff()
     float curve = 0.50f;
     float level = 0.0f;     // dB
+    bool link = false;      // the filter opens along the curve instead of in a straight line
 
     static constexpr float kLowestLevel = -24.0f, kHighestLevel = 6.0f;
 
     bool operator== (const Settings&) const;
     bool soundsLike(const Settings& other) const;   // the same apart from the level
     double beats(double beatsPerBar) const;
+
+    // The low-pass filter opens from the one to the other. Halfway along a straight
+    // line it has opened half of the octaves, like a knob that is turned evenly.
+    static constexpr double kLowestCutoff = 100.0, kOpenCutoff = 20000.0;
+    double startCutoff() const { return toneToCutoff(tone); }
+    static double toneToCutoff(double tone) { return kLowestCutoff * std::pow(kOpenCutoff / kLowestCutoff, tone); }
+    static double cutoffToTone(double hertz) { return std::log(hertz / kLowestCutoff) / std::log(kOpenCutoff / kLowestCutoff); }
     float gain() const { return juce::Decibels::decibelsToGain(level); }
 };
 

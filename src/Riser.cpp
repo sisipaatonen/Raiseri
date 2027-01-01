@@ -65,20 +65,18 @@ std::array<std::vector<float>, 2> makeReverb(int length, double riserSeconds, co
     for (auto& phase : phases)
         phase = std::polar(1.0f, random.nextFloat() * juce::MathConstants<float>::twoPi);
 
-    const double space = settings.space, tone = settings.tone;
+    const double space = settings.space;
     const auto decaySeconds = riserSeconds * 0.7 * std::pow(20.0, space);    // for 60 dB
     const auto width = static_cast<float>(0.35 + 0.65 * std::sqrt(space));
-    const auto damping = 2500.0 * std::pow(6.0, tone);                      // Hz, where the decay halves
-    const auto lowCut = 40.0 * std::pow(8.0, tone);
-    const auto highCut = 900.0 * std::pow(20.0, tone);                      // at the landing
-    const auto tilt = 1.3 * (tone - 0.5);
+    constexpr auto damping = 12000.0;       // Hz, where the decay halves
+    constexpr auto lowCut = 100.0;          // keeps rumble out of the mix
+    constexpr auto tilt = 0.2;              // a little air, because the filter ends wide open
 
-    std::vector<float> decay(static_cast<size_t>(bins)), gain(static_cast<size_t>(bins)), hertz(static_cast<size_t>(bins));
+    std::vector<float> decay(static_cast<size_t>(bins)), gain(static_cast<size_t>(bins));
     for (int bin = 0; bin < bins; ++bin)
     {
         const auto f = juce::jmax(1.0, bin * sampleRate / size);
         const auto low = f / lowCut;
-        hertz[static_cast<size_t>(bin)] = static_cast<float>(f);
         decay[static_cast<size_t>(bin)] = static_cast<float>(6.9078 / decaySeconds * (1.0 + f / damping));
         gain[static_cast<size_t>(bin)] = static_cast<float>(low * low / (1.0 + low * low) * std::pow(juce::jlimit(0.1, 12.0, f / 1000.0), tilt));
     }
@@ -100,15 +98,11 @@ std::array<std::vector<float>, 2> makeReverb(int length, double riserSeconds, co
 
     for (int start = -hop; start < length; start += hop)
     {
-        const auto seconds = (start + hop) / sampleRate;
-        // The riser opens up on the way to the landing.
-        const auto cut = static_cast<float>(highCut * std::pow(2.0, -2.5 * juce::jmin(1.0, seconds / riserSeconds)));
-
+        const auto seconds = static_cast<float>((start + hop) / sampleRate);
         for (int bin = 0; bin < bins; ++bin)
         {
             const auto i = static_cast<size_t>(bin);
-            const auto high = hertz[i] / cut;
-            const auto magnitude = gain[i] * std::exp(-decay[i] * static_cast<float>(seconds)) / (1.0f + high * high);
+            const auto magnitude = gain[i] * std::exp(-decay[i] * seconds);
             const auto centre = nextPhase(), side = nextPhase();
             for (size_t channel = 0; channel < 2; ++channel)
             {
@@ -229,13 +223,48 @@ void steady(juce::AudioBuffer<float>& audio, double sampleRate)
         audio.applyGain(i, 1, static_cast<float>(std::exp(correction[from] * (1.0 - part) + correction[to] * part)));
     }
 }
+// The filter sweep: a 24 dB low-pass that starts at the Tone knob and is open at the
+// landing. "power" bends the way there, and 1 is a straight line.
+void sweep(juce::AudioBuffer<float>& audio, double startCutoff, float power, double sampleRate)
+{
+    struct Stage { float first = 0.0f, second = 0.0f; };
+    constexpr std::array<float, 2> damping { 1.8478f, 0.7654f };    // together a Butterworth filter
+    std::array<std::array<Stage, 2>, 2> stages;
+    constexpr int step = 16;
+    const auto length = audio.getNumSamples();
+    const auto octaves = std::log2(Settings::kOpenCutoff / startCutoff);
+
+    for (int from = 0; from < length; from += step)
+    {
+        const auto way = std::pow(static_cast<double>(from) / length, static_cast<double>(power));
+        const auto cutoff = juce::jmin(startCutoff * std::exp2(octaves * way), sampleRate * 0.49);
+        const auto g = static_cast<float>(std::tan(juce::MathConstants<double>::pi * cutoff / sampleRate));
+        for (size_t channel = 0; channel < 2; ++channel)
+        {
+            auto* samples = audio.getWritePointer(static_cast<int>(channel));
+            for (size_t k = 0; k < damping.size(); ++k)
+            {
+                auto& stage = stages[channel][k];
+                const auto scale = 1.0f / (1.0f + g * (g + damping[k]));
+                for (int i = from; i < juce::jmin(length, from + step); ++i)
+                {
+                    const auto band = scale * (stage.first + g * (samples[i] - stage.second));
+                    const auto low = stage.second + g * band;
+                    stage.first = 2.0f * band - stage.first;
+                    stage.second = 2.0f * low - stage.second;
+                    samples[i] = low;
+                }
+            }
+        }
+    }
+}
 } // namespace
 
 //==============================================================================
 bool Settings::soundsLike(const Settings& other) const
 {
     return length == other.length && grab == other.grab && juce::exactlyEqual(space, other.space)
-        && juce::exactlyEqual(tone, other.tone) && juce::exactlyEqual(curve, other.curve);
+        && juce::exactlyEqual(tone, other.tone) && juce::exactlyEqual(curve, other.curve) && link == other.link;
 }
 
 bool Settings::operator== (const Settings& other) const
@@ -340,6 +369,7 @@ std::shared_ptr<const Rendered> render(const Capture& capture, const Settings& s
     const auto power = 0.25f * std::pow(16.0f, settings.curve);
     for (int i = 0; i < length; ++i)
         audio.applyGain(i, 1, std::pow(static_cast<float>(i + 1) / static_cast<float>(length), power));
+    sweep(audio, settings.startCutoff(), settings.link ? power : 1.0f, sampleRate);
 
     // Short fades against clicks. The sound itself covers the one at the landing.
     const auto fade = juce::jmin(length / 4, ms(6.0));

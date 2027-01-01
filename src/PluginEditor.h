@@ -47,6 +47,7 @@ private:
     raiseri::ui::Timeline timeline;
     raiseri::ui::Knob length, space, tone, curve, grab, level;
     std::array<raiseri::ui::Knob*, 6> knobs { &length, &space, &tone, &curve, &grab, &level };
+    raiseri::ui::LinkKey linkKey { "Link Tone to Curve", "On: the filter opens along Curve. Off: in a straight line." };
     raiseri::ui::Key captureKey { "record", "Capture", true };
     raiseri::ui::Key listenKey { "play", "Listen" };
     DragKey dragKey { "dots-six-vertical", "Drag to track" };

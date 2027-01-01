@@ -124,6 +124,40 @@ void Key::paintButton(juce::Graphics& g, bool isOver, bool isDown)
 }
 
 //==============================================================================
+LinkKey::LinkKey(const juce::String& title, const juce::String& tip) : Button(title)
+{
+    setTitle(title);
+    setTooltip(tip);
+    setClickingTogglesState(true);
+}
+
+void LinkKey::paintButton(juce::Graphics& g, bool isOver, bool isDown)
+{
+    const auto on = getToggleState();
+    const auto area = getLocalBounds().toFloat();
+    constexpr auto travel = 3.0f;
+
+    g.setColour(on ? colour::ink : colour::inkSoft.withAlpha(0.45f));
+    g.fillRect(area.withSizeKeepingCentre(area.getWidth(), on ? 2.0f : 1.0f));
+
+    const auto key = area.withSizeKeepingCentre(30.0f, 30.0f + travel);
+    const auto cap = key.withTrimmedBottom(travel).translated(0.0f, on || isDown ? travel * 0.7f : 0.0f);
+    const auto face = on ? colour::ink : colour::key;
+    g.setColour(colour::body);
+    g.fillRect(key.expanded(4.0f, 0.0f));
+    g.setColour(on ? colour::ink.darker(0.6f) : colour::bodyLine.darker(0.18f));
+    g.fillRoundedRectangle(key.withTrimmedTop(travel), corner);
+    g.setColour(isOver && ! isDown ? face.brighter(0.08f) : face);
+    g.fillRoundedRectangle(cap, corner);
+    if (hasKeyboardFocus(true))
+    {
+        g.setColour(on ? colour::glow : colour::ink);
+        g.drawRoundedRectangle(cap.reduced(3.0f), corner - 3.0f, 1.5f);
+    }
+    drawIcon(g, "link", cap.withSizeKeepingCentre(16.0f, 16.0f), on ? colour::glow : colour::ink);
+}
+
+//==============================================================================
 ScreenButton::ScreenButton(const juce::String& iconName, const juce::String& title, bool showsTitle)
     : Button(title), icon(iconName), titled(showsTitle)
 {

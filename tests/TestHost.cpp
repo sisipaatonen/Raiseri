@@ -222,26 +222,40 @@ int lastLoud(const Buffer& audio, float threshold = 1.0e-7f)
     return -1;
 }
 
-// Where the middle of the spectrum is, in Hz.
-double brightness(const Buffer& audio, double rate)
+// The cutoff at one place in a riser, in Hz. "open" is the same riser without a sweep,
+// so the difference between the two is the filter and nothing else.
+double cutoffAt(const Buffer& swept, const Buffer& open, double place, double rate)
 {
-    juce::dsp::FFT fft(12);
+    juce::dsp::FFT fft(13);
     const auto size = fft.getSize();
-    auto sum = 0.0, weighted = 0.0;
-    for (int start = 0; start + size <= audio.getNumSamples(); start += size)
+    const auto start = juce::jlimit(0, open.getNumSamples() - size, static_cast<int>(place * open.getNumSamples()) - size / 2);
+    const auto spectrum = [&] (const Buffer& audio)
     {
         std::vector<float> data(static_cast<size_t>(size) * 2, 0.0f);
         for (int i = 0; i < size; ++i)
-            data[static_cast<size_t>(i)] = audio.getSample(0, start + i) * std::sin(juce::MathConstants<float>::pi * static_cast<float>(i) / static_cast<float>(size));
+            data[static_cast<size_t>(i)] = audio.getSample(0, start + i) * (0.5f - 0.5f * std::cos(juce::MathConstants<float>::twoPi * static_cast<float>(i) / static_cast<float>(size)));
         fft.performFrequencyOnlyForwardTransform(data.data());
-        for (int i = 1; i < size / 2; ++i)
+        return data;
+    };
+    const auto a = spectrum(swept), b = spectrum(open);
+
+    // Both risers are evened out to the same loudness, so compare with the lowest band.
+    const auto band = [&] (double hertz)
+    {
+        const auto from = static_cast<size_t>(hertz / 1.06 * size / rate), to = static_cast<size_t>(hertz * 1.06 * size / rate) + 1;
+        auto above = 0.0, below = 1.0e-20;
+        for (auto i = from; i <= to; ++i)
         {
-            const double power = data[static_cast<size_t>(i)] * data[static_cast<size_t>(i)];
-            sum += power;
-            weighted += power * i * rate / size;
+            above += a[i] * a[i];
+            below += b[i] * b[i];
         }
-    }
-    return sum > 0.0 ? weighted / sum : 0.0;
+        return std::sqrt(above / below);
+    };
+    const auto reference = band(50.0);
+    for (auto hertz = 60.0; hertz < 20000.0; hertz *= 1.03)
+        if (band(hertz) < reference * 0.7071)
+            return hertz;
+    return 20000.0;
 }
 
 // When half of the energy has been heard, from 0 to 1.
@@ -426,17 +440,6 @@ void knobs()
         check(audio.getNumSamples() == juce::roundToInt((step.beats + step.bars * 4.0) * 24000.0), juce::String("length ") + step.name);
     }
 
-    auto last = 0.0;
-    auto rises = true;
-    for (const auto value : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
-    {
-        const auto now = brightness(with([value] (Settings& s) { s.tone = value; }), 48000.0);
-        std::cout << "        tone " << value << ": " << now << " Hz" << std::endl;
-        rises = rises && now > last;
-        last = now;
-    }
-    check(rises, "tone makes it brighter");
-
     const auto smallSpace = balance(with([] (Settings& s) { s.space = 0.0f; })), largeSpace = balance(with([] (Settings& s) { s.space = 1.0f; }));
     check(smallSpace > largeSpace + 0.05, "space fills the riser (" + juce::String(smallSpace, 2) + " to " + juce::String(largeSpace, 2) + ")");
     const auto early = balance(with([] (Settings& s) { s.curve = 0.0f; })), late = balance(with([] (Settings& s) { s.curve = 1.0f; }));
@@ -478,6 +481,71 @@ void knobs()
     for (int i = 0; i < 5; ++i)
         with([] (Settings&) {});
     std::cout << "        one bar takes " << (juce::Time::getMillisecondCounterHiRes() - began) / 5.0 << " ms to render" << std::endl;
+}
+
+void filter()
+{
+    std::cout << "filter sweep" << std::endl;
+    Buffer noise(2, 96000);
+    juce::Random random(11);
+    for (int channel = 0; channel < 2; ++channel)
+        for (int i = 0; i < noise.getNumSamples(); ++i)
+            noise.setSample(channel, i, random.nextFloat() * 0.6f - 0.3f);
+    const auto capture = raiseri::Capture::make(noise, 48000.0, 0);
+    const auto with = [&capture] (float start, float curve, bool link)
+    {
+        Settings settings;
+        settings.length = 5;        // 4 bars, so that the filter stands almost still while it is measured
+        settings.space = 1.0f;
+        settings.tone = start;
+        settings.curve = curve;
+        settings.link = link;
+        return raiseri::render(*capture, settings, 120.0, 4.0, 48000.0)->audio;
+    };
+
+    // Expected: start * (20 kHz / start) ^ way, where way is the place in the riser, bent by the curve.
+    for (const auto& [start, curve, link] : std::initializer_list<std::tuple<float, float, bool>> {
+             { 0.15f, 0.5f, false }, { 0.15f, 1.0f, false }, { 0.15f, 1.0f, true }, { 0.15f, 0.2f, true }, { 0.5f, 0.75f, true } })
+    {
+        const auto swept = with(start, curve, link), open = with(1.0f, curve, link);
+        auto line = juce::String();
+        auto good = true;
+        for (const auto place : { 0.25, 0.5, 0.75 })
+        {
+            const auto way = link ? std::pow(place, 0.25 * std::pow(16.0, curve)) : place;
+            const auto from = Settings::toneToCutoff(start);
+            const auto expected = from * std::pow(20000.0 / from, way), measured = cutoffAt(swept, open, place, 48000.0);
+            line << " " << juce::roundToInt(measured) << " (" << juce::roundToInt(expected) << ")";
+            good = good && (std::abs(std::log2(measured / expected)) < 0.3 || (expected > 12000.0 && measured > 10000.0));
+        }
+        check(good, "from " + juce::String(juce::roundToInt(Settings::toneToCutoff(start))) + " Hz, curve " + juce::String(juce::roundToInt(curve * 100.0f)) + " %, "
+                        + (link ? "linked:" : "straight:") + line);
+
+        // The very end is the same as without a filter.
+        const auto last = swept.getNumSamples() - 2400;
+        check(std::abs(swept.getRMSLevel(0, last, 2000) / open.getRMSLevel(0, last, 2000) - 1.0f) < 0.1f, "and open at the landing");
+    }
+    check(largestDifference(with(0.15f, 0.5f, true), with(0.15f, 0.5f, false)) < 1.0e-5f, "at 50 % the curve is a straight line, so the link changes nothing");
+
+    // A project from 1.0.0 has no filter start and no link in it.
+    Daw daw;
+    daw.capture(pluck(daw.rate), 16.0);
+    juce::MemoryBlock project;
+    daw.plugin.getStateInformation(project);
+    auto state = juce::ValueTree::readFromData(project.getData(), project.getSize());
+    state.setProperty("version", 1, nullptr);
+    for (auto child : state)
+    {
+        child.removeProperty("link", nullptr);
+        if (child.hasProperty("tone"))
+            child.setProperty("tone", 0.65f, nullptr);
+    }
+    juce::MemoryOutputStream old;
+    state.writeToStream(old);
+    Daw reopened;
+    reopened.plugin.setStateInformation(old.getData(), static_cast<int>(old.getDataSize()));
+    const auto settings = reopened.plugin.getSettings();
+    check(! settings.link && std::abs(settings.startCutoff() - 1115.0) < 20.0, "a project from 1.0.0 starts about as dark as before");
 }
 
 void moving()
@@ -640,6 +708,7 @@ void projects()
     daw.plugin.duplicate();
     auto settings = daw.plugin.getSettings();
     settings.tone = 0.2f;
+    settings.link = true;
     settings.level = -4.0f;
     daw.plugin.setSettings(settings);
     daw.plugin.select(daw.plugin.getRisers()[1].id);
@@ -733,6 +802,16 @@ void window()
     daw.plugin.undo();
     check(daw.plugin.getSettings() == before && std::abs(landingOf(daw) - 16.0) < 1.0e-9, "a turn of the wheel is one undo");
 
+    const auto key = std::find_if(parts.begin(), parts.end(), [] (auto* part) { return part->getTitle() == "Link Tone to Curve"; });
+    auto* link = key != parts.end() ? dynamic_cast<juce::Button*>(*key) : nullptr;
+    check(link != nullptr, "has a link key");
+    link->setToggleState(true, juce::sendNotificationSync);
+    editor.refresh();
+    check(daw.plugin.getSettings().link && link->getToggleState(), "the link key links");
+    daw.plugin.undo();
+    editor.refresh();
+    check(daw.plugin.getSettings() == before && ! link->getToggleState(), "and that is one undo");
+
     check(! editor.keyPressed(juce::KeyPress(juce::KeyPress::leftKey)), "arrow keys need a click on the timeline");
     check(editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && daw.plugin.getRisers().empty(), "Delete removes the riser");
     check(! editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)), "and belongs to the DAW when there is none");
@@ -740,7 +819,7 @@ void window()
 
 // The groups do not depend on each other, so they can run at the same time.
 const std::vector<std::pair<juce::String, void (*)()>> groups {
-    { "capture", captureAndPlay }, { "placing", placing }, { "hosts", differentHosts }, { "knobs", knobs },
+    { "capture", captureAndPlay }, { "placing", placing }, { "hosts", differentHosts }, { "knobs", knobs }, { "filter", filter },
     { "moving", moving }, { "editing", editing }, { "projects", projects }, { "window", window }
 };
 
@@ -848,7 +927,7 @@ void snapshots(const juce::File& folder)
     daw.play(part(60.0, 9.0), 60.0);
     daw.stop();
     daw.settle();
-    settings = { 3, 1, 0.82f, 0.8f, 0.34f, -3.0f };
+    settings = { 3, 1, 0.82f, 0.15f, 0.7f, -3.0f, true };
     daw.plugin.setSettings(settings);
     daw.settle();
     save(editor, "5-two-risers");
@@ -879,9 +958,9 @@ void writeAudio(const juce::File& folder)
             writer->writeFromAudioSampleBuffer(both, 0, both.getNumSamples());
     };
     write("normal", {});
-    write("2-bars-large-dark", { 3, 2, 0.95f, 0.2f, 0.35f, 0.0f });
-    write("2-bars-bright-steep", { 3, 1, 0.7f, 0.95f, 0.9f, 0.0f });
-    write("1-beat-small", { 0, 1, 0.2f, 0.65f, 0.5f, 0.0f });
+    write("2-bars-from-150-straight", { 3, 2, 0.95f, 0.08f, 0.75f, 0.0f, false });
+    write("2-bars-from-150-linked", { 3, 2, 0.95f, 0.08f, 0.75f, 0.0f, true });
+    write("2-bars-no-filter", { 3, 2, 0.95f, 1.0f, 0.75f, 0.0f });
 }
 
 void writeProject(const juce::File& file)

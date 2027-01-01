@@ -43,6 +43,15 @@ private:
     bool main;
 };
 
+// A small key between two knobs that ties them together while it is down. Lines
+// printed on the body lead from it to both knobs.
+class LinkKey final : public juce::Button
+{
+public:
+    LinkKey(const juce::String& title, const juce::String& tip);
+    void paintButton(juce::Graphics&, bool isOver, bool isDown) override;
+};
+
 // A small button on the display. Without a label it is a square.
 class ScreenButton final : public juce::Button
 {
