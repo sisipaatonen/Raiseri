@@ -1,0 +1,7 @@
+/build/
+/dist/
+/snapshots/
+.DS_Store
+.claude/
+.idea/
+.vscode/

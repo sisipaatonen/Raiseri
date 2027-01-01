@@ -1,0 +1,19 @@
+#!/bin/bash
+# Runs as root after the plugin is copied.
+
+# A plugin in the user's own folder hides the one that was just installed. Move it
+# out of the way without deleting it.
+console_user=$(stat -f "%Su" /dev/console)
+if [[ -n "$console_user" && "$console_user" != "root" ]]; then
+  home=$(dscl . -read "/Users/$console_user" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
+  old="$home/Library/Audio/Plug-Ins/Components/Raiseri.component"
+  if [[ -d "$old" ]]; then
+    keep="$home/Library/Application Support/Raiseri/replaced"
+    sudo -u "$console_user" mkdir -p "$keep"
+    mv "$old" "$keep/Raiseri $(date +%Y%m%d-%H%M%S).component"
+  fi
+fi
+
+# Makes the system look for new Audio Units before the DAW starts.
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0

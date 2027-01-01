@@ -1,0 +1,104 @@
+name: Build Raiseri
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Plugin and installer
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Check that it runs on other Macs
+        run: |
+          file="build/Raiseri_artefacts/Release/AU/Raiseri.component/Contents/MacOS/Raiseri"
+          test "$(lipo -archs "$file")" = "arm64"
+          test "$(vtool -show-build "$file" | awk '$1 == "minos" {print $2}')" = "12.0"
+          if otool -L "$file" | tail -n +2 | grep -vE "/System/|/usr/lib/"; then
+            echo "::error::The plugin needs a library that other Macs do not have"
+            exit 1
+          fi
+
+      - name: Build the installer
+        run: installer/build_pkg.sh build dist
+
+      - name: Collect what the next jobs need
+        run: |
+          mkdir -p tools
+          cp build/raiseri-test-host "$(find build/RaiseriAuHost_artefacts -type f -name raiseri-au-host | head -1)" tests/run_parallel.sh tools/
+          tar -cf tools.tar tools
+
+      - uses: actions/upload-artifact@v4
+        with: { name: installer, path: dist/*.pkg, compression-level: 0, retention-days: 90 }
+      - uses: actions/upload-artifact@v4
+        with: { name: tools, path: tools.tar, retention-days: 3 }
+
+  test:
+    name: Tests
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: tools }
+      - run: tar -xf tools.tar
+      - name: Sessions in a test DAW
+        run: tools/run_parallel.sh tools/raiseri-test-host 3
+      - name: Play and edit at the same time
+        run: tools/raiseri-test-host stress
+      - name: Pictures of the window
+        run: tools/raiseri-test-host snapshots snapshots
+      - uses: actions/upload-artifact@v4
+        with: { name: snapshots, path: snapshots, retention-days: 14 }
+
+  clean-mac:
+    name: Clean Mac (${{ matrix.runner }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: installer }
+      - uses: actions/download-artifact@v4
+        with: { name: tools }
+
+      - name: Install like a user would
+        run: |
+          tar -xf tools.tar
+          sudo installer -pkg Raiseri-*.pkg -target / -verboseR | tail -5
+          codesign --verify --strict --verbose /Library/Audio/Plug-Ins/Components/Raiseri.component
+
+      - name: Apple's Audio Unit validation
+        run: auval -v aufx Risr Rais
+
+      - name: Open a project and play it through the installed plugin
+        run: |
+          tools/raiseri-test-host project project.bin
+          tools/raiseri-au-host /Library/Audio/Plug-Ins/Components/Raiseri.component project.bin
+
+      - name: pluginval
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          echo "$(shasum -a 256 pluginval.zip)"
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --timeout-ms 120000 \
+            --validate /Library/Audio/Plug-Ins/Components/Raiseri.component
