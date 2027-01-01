@@ -98,10 +98,10 @@ if(RAISERI_BUILD_TESTS)
 
   # Loads the installed Audio Unit, without any of the plugin's own code.
   if(APPLE)
-    juce_add_console_app(RaiseriAuHost PRODUCT_NAME "raiseri-au-host")
+    juce_add_console_app(RaiseriAuHost PRODUCT_NAME "raiseri-au-host" PLUGINHOST_AU TRUE)
     juce_generate_juce_header(RaiseriAuHost)
     target_sources(RaiseriAuHost PRIVATE tests/AuHost.mm)
-    target_compile_definitions(RaiseriAuHost PRIVATE JUCE_PLUGINHOST_AU=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_compile_definitions(RaiseriAuHost PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(RaiseriAuHost PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
   endif()
 endif()

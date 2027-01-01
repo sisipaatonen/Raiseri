@@ -234,9 +234,13 @@ void steady(juce::AudioBuffer<float>& audio, double sampleRate)
 //==============================================================================
 bool Settings::soundsLike(const Settings& other) const
 {
-    auto sameLevel = other;
-    sameLevel.level = level;
-    return *this == sameLevel;
+    return length == other.length && grab == other.grab && juce::exactlyEqual(space, other.space)
+        && juce::exactlyEqual(tone, other.tone) && juce::exactlyEqual(curve, other.curve);
+}
+
+bool Settings::operator== (const Settings& other) const
+{
+    return soundsLike(other) && juce::exactlyEqual(level, other.level);
 }
 
 double Settings::beats(double beatsPerBar) const

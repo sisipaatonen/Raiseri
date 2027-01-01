@@ -36,7 +36,7 @@ struct Settings
 
     static constexpr float kLowestLevel = -24.0f, kHighestLevel = 6.0f;
 
-    bool operator== (const Settings&) const = default;
+    bool operator== (const Settings&) const;
     bool soundsLike(const Settings& other) const;   // the same apart from the level
     double beats(double beatsPerBar) const;
     float gain() const { return juce::Decibels::decibelsToGain(level); }

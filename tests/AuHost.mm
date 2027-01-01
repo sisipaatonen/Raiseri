@@ -2,9 +2,9 @@
 // riser landing on beat 16, and checks that the riser comes out in the right place.
 //
 //   raiseri-au-host <Raiseri.component> <project from raiseri-test-host>
+#import <Foundation/Foundation.h>   // has to come before JUCE
 #include <JuceHeader.h>
 #include <iostream>
-#import <Foundation/Foundation.h>
 
 namespace
 {
